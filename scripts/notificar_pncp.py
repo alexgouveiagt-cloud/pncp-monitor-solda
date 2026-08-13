@@ -203,8 +203,20 @@ def classificar_material_ou_servico(item: dict) -> str | None:
 
 
 # --------------------------------------------------------------------
-# UASG / número da compra / link
+# UASG / número da compra / link / plataforma gratuita x paga
 # --------------------------------------------------------------------
+# Termos que identificam publicação pelo sistema oficial gratuito do
+# Governo Federal (ComprasNet / compras.gov.br) -- não exige cadastro
+# pago para participar.
+TERMOS_PLATAFORMA_GRATUITA = [
+    "comprasnet",
+    "compras.gov",
+    "comprasgov",
+    "portal de compras do governo federal",
+    "sistema de compras do governo federal",
+]
+
+
 def uasg_e_numero_compra(item: dict):
     """Para licitações do compras.gov.br, o código da unidade
     compradora do PNCP (unidadeOrgao.codigoUnidade) É o UASG (o PNCP
@@ -213,22 +225,63 @@ def uasg_e_numero_compra(item: dict):
     unidade = item.get("unidadeOrgao", {}) or {}
     codigo_unidade = unidade.get("codigoUnidade")
     numero_compra = item.get("numeroCompra")
+    return codigo_unidade, numero_compra
+
+
+def eh_plataforma_gratuita(item: dict) -> bool:
+    """Considera gratuita (compras.gov.br / ComprasNet) quando o nome
+    do sistema que publicou ou o link do sistema de origem menciona
+    algum dos termos oficiais. Qualquer outro caso é tratado como
+    plataforma que pode exigir cadastro pago (BLL, BNC, Licitanet,
+    portais próprios de prefeituras, etc.)."""
     usuario = normalizar(item.get("usuarioNome", ""))
-    eh_comprasgov = "comprasnet" in usuario or "compras.gov" in usuario or "comprasgov" in usuario
-    return codigo_unidade, numero_compra, eh_comprasgov
+    link = normalizar(item.get("linkSistemaOrigem", "") or "")
+    for termo in TERMOS_PLATAFORMA_GRATUITA:
+        if termo in usuario or termo in link:
+            return True
+    return False
 
 
 def montar_link(item: dict) -> str:
+    """Sempre devolve um link utilizável -- nunca 'sem link direto'.
+    Prioridade: 1) link direto do sistema de origem informado pelo
+    PNCP; 2) link montado com cnpj/ano/sequencial (campos obrigatórios
+    da API); 3) link montado a partir do numeroControlePNCP, caso os
+    campos individuais venham vazios por alguma falha pontual da API."""
     link = item.get("linkSistemaOrigem")
     if link:
         return link
-    # fallback: monta o link direto da página pública do PNCP
+
     cnpj = item.get("orgaoEntidade", {}).get("cnpj", "")
     ano = item.get("anoCompra", "")
     sequencial = item.get("sequencialCompra", "")
     if cnpj and ano and sequencial:
         return f"https://pncp.gov.br/app/editais/{cnpj}/{ano}/{sequencial}"
-    return "sem link direto"
+
+    numero_controle = item.get("numeroControlePNCP", "")
+    m = re.match(r"^(\d{14})-\d-(\d{6})/(\d{4})$", numero_controle or "")
+    if m:
+        cnpj_extraido, sequencial_extraido, ano_extraido = m.groups()
+        return f"https://pncp.gov.br/app/editais/{cnpj_extraido}/{ano_extraido}/{sequencial_extraido}"
+
+    # último recurso: leva para a busca do PNCP pelo número de controle
+    if numero_controle:
+        return f"https://pncp.gov.br/app/busca?q={numero_controle}"
+    return "https://pncp.gov.br/app/busca"
+
+
+def formatar_valor(valor) -> str:
+    if valor is None:
+        return "não informado"
+    try:
+        valor = float(valor)
+    except (TypeError, ValueError):
+        return "não informado"
+    if valor <= 0:
+        return "não informado / sigiloso"
+    texto = f"{valor:,.2f}"
+    texto = texto.replace(",", "X").replace(".", ",").replace("X", ".")
+    return f"R$ {texto}"
 
 
 # --------------------------------------------------------------------
@@ -244,7 +297,7 @@ def formatar_data(data_str: str) -> str:
         return data_str
 
 
-def montar_mensagem_item(item: dict, categoria: str, termo_encontrado: str) -> str:
+def montar_mensagem_item(item: dict, categoria: str, termo_encontrado: str, gratuita: bool) -> str:
     orgao = item.get("orgaoEntidade", {}).get("razaosocial", "não informado")
     unidade = item.get("unidadeOrgao", {}).get("nomeUnidade", "")
     municipio = item.get("unidadeOrgao", {}).get("municipioNome", "")
@@ -252,14 +305,17 @@ def montar_mensagem_item(item: dict, categoria: str, termo_encontrado: str) -> s
     modalidade = item.get("modalidadeNome", "não informado")
     objeto = item.get("objetoCompra", "não informado")
     encerramento = formatar_data(item.get("dataEncerramentoProposta"))
-    codigo_unidade, numero_compra, eh_comprasgov = uasg_e_numero_compra(item)
+    valor_estimado = formatar_valor(item.get("valorTotalEstimado"))
+    codigo_unidade, numero_compra = uasg_e_numero_compra(item)
     link = montar_link(item)
 
     icone = "🔧" if categoria == "S" else "📦"
     rotulo = "SERVIÇO" if categoria == "S" else "MATERIAL"
+    selo_plataforma = "🟢 Plataforma gratuita (compras.gov.br)" if gratuita else "🔒 Outra plataforma (verificar exigência de cadastro)"
 
     linhas = [
         f"{icone} <b>{rotulo}</b> — {modalidade}",
+        selo_plataforma,
         f"<b>Órgão:</b> {orgao}",
     ]
     if unidade:
@@ -267,10 +323,11 @@ def montar_mensagem_item(item: dict, categoria: str, termo_encontrado: str) -> s
     if municipio or uf:
         linhas.append(f"<b>Local:</b> {municipio}/{uf}")
     if codigo_unidade:
-        rotulo_uasg = "UASG" if eh_comprasgov else "Cód. Unidade"
+        rotulo_uasg = "UASG" if gratuita else "Cód. Unidade"
         linhas.append(f"<b>{rotulo_uasg}:</b> {codigo_unidade}")
     if numero_compra:
         linhas.append(f"<b>Nº da Compra:</b> {numero_compra}")
+    linhas.append(f"<b>Valor total estimado:</b> {valor_estimado}")
     linhas.append(f"<b>Encerramento das propostas:</b> {encerramento}")
     linhas.append(f"<b>Palavra-chave:</b> {termo_encontrado}")
     linhas.append(f"<b>Objeto:</b> {objeto[:500]}")
@@ -319,8 +376,13 @@ def main():
     licitacoes = buscar_licitacoes_abertas()
     print(f"Total bruto encontrado: {len(licitacoes)}")
 
-    novas_servico = []
-    novas_material = []
+    # 4 grupos: serviço/material x gratuita/paga
+    grupos = {
+        ("S", True): [],
+        ("S", False): [],
+        ("M", True): [],
+        ("M", False): [],
+    }
 
     for item in licitacoes:
         numero_controle = item.get("numeroControlePNCP")
@@ -353,29 +415,38 @@ def main():
         else:
             categoria, termo = "M", termo_material
 
-        mensagem = montar_mensagem_item(item, categoria, termo)
-        if categoria == "S":
-            novas_servico.append((numero_controle, mensagem))
-        else:
-            novas_material.append((numero_controle, mensagem))
+        gratuita = eh_plataforma_gratuita(item)
+        mensagem = montar_mensagem_item(item, categoria, termo, gratuita)
+        grupos[(categoria, gratuita)].append((numero_controle, mensagem))
 
-    total_novas = len(novas_servico) + len(novas_material)
+    total_novas = sum(len(v) for v in grupos.values())
     if total_novas == 0:
         print("Nada novo desta vez. Encerrando sem enviar mensagem.")
         return
 
-    print(f"Novas licitações -- Serviços: {len(novas_servico)} | Materiais: {len(novas_material)}")
+    print(
+        "Novas licitações -- "
+        f"Serviço/gratuita: {len(grupos[('S', True)])} | "
+        f"Serviço/paga: {len(grupos[('S', False)])} | "
+        f"Material/gratuita: {len(grupos[('M', True)])} | "
+        f"Material/paga: {len(grupos[('M', False)])}"
+    )
 
-    if novas_servico:
-        enviar_telegram(f"🔧 <b>{len(novas_servico)} nova(s) licitação(ões) de SERVIÇO</b>")
-        for numero_controle, mensagem in novas_servico:
-            enviar_telegram(mensagem)
-            enviados.add(numero_controle)
-            time.sleep(1.5)
+    titulos = {
+        ("S", True): "🔧🟢 <b>SERVIÇO — Plataforma gratuita (compras.gov.br)</b>",
+        ("S", False): "🔧🔒 <b>SERVIÇO — Outras plataformas</b>",
+        ("M", True): "📦🟢 <b>MATERIAL — Plataforma gratuita (compras.gov.br)</b>",
+        ("M", False): "📦🔒 <b>MATERIAL — Outras plataformas</b>",
+    }
 
-    if novas_material:
-        enviar_telegram(f"📦 <b>{len(novas_material)} nova(s) licitação(ões) de MATERIAL</b>")
-        for numero_controle, mensagem in novas_material:
+    # ordem de prioridade: serviço gratuito primeiro (foco do negócio +
+    # sem custo de participação), depois material gratuito, depois as pagas
+    for chave in [("S", True), ("M", True), ("S", False), ("M", False)]:
+        itens_grupo = grupos[chave]
+        if not itens_grupo:
+            continue
+        enviar_telegram(f"{titulos[chave]} — {len(itens_grupo)} nova(s)")
+        for numero_controle, mensagem in itens_grupo:
             enviar_telegram(mensagem)
             enviados.add(numero_controle)
             time.sleep(1.5)
