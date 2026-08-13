@@ -1,0 +1,38 @@
+name: Monitor PNCP - Solda/Caldeiraria/Pintura Industrial
+
+on:
+  schedule:
+    - cron: "0 9,21 * * *"   # 09h e 21h UTC = 06h e 18h em horário de Brasília
+  workflow_dispatch: {}       # permite rodar manualmente pelo botão "Run workflow" no GitHub
+
+permissions:
+  contents: write            # necessário para o robô poder commitar o enviados.json atualizado
+
+jobs:
+  monitorar:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Baixar o código do repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instalar dependências
+        run: pip install -r requirements.txt
+
+      - name: Rodar o monitor
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python scripts/notificar_pncp.py
+
+      - name: Salvar licitações já notificadas
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add enviados.json
+          git diff --quiet --cached || git commit -m "Atualiza lista de licitações já notificadas"
+          git push
