@@ -1,0 +1,124 @@
+# =====================================================================
+# Palavras-chave — Segmento: Soldagem, Caldeiraria, Pintura Industrial,
+# Guarda-corpo, Corrimão e Esquadrias
+# =====================================================================
+# Regras de uso pelo robô:
+#  - Uma linha por termo.
+#  - Linhas começando com # são comentários (ignoradas).
+#  - [SERVICOS] = termos típicos de contratação de SERVIÇO
+#  - [MATERIAIS] = termos típicos de contratação de MATERIAL/PRODUTO
+#  - [EXCLUSAO] = se o texto do edital contiver qualquer termo daqui,
+#    o edital é descartado mesmo que bata com uma palavra-chave acima
+#    (evita falso positivo)
+# Uma mesma licitação pode aparecer nas duas listas (ex: "fabricação
+# e instalação de guarda-corpo") — nesse caso ela entra no bloco de
+# SERVIÇOS, que é o mais abrangente.
+# =====================================================================
+
+[SERVICOS]
+solda
+soldagem
+soldador
+serviço de solda
+serviço de soldagem
+solda mig
+solda tig
+solda elétrica
+solda oxiacetilênica
+corte e solda
+caldeiraria
+caldeireiro
+montagem industrial
+montagem eletromecânica
+montagem de estrutura metálica
+fabricação de estrutura metálica
+manutenção de estrutura metálica
+recuperação estrutural metálica
+pintura industrial
+pintura anticorrosiva
+jateamento abrasivo
+jateamento industrial
+jato de areia
+jato de granalha
+pintura epóxi
+aplicação de primer
+galvanização
+metalização
+tratamento de superfície metálica
+instalação de guarda-corpo
+instalação de corrimão
+fabricação e instalação de esquadria
+serralheria
+serviço de serralheria
+funilaria industrial
+usinagem
+torno mecânico
+fresagem
+manutenção industrial
+inspeção de solda
+ensaio não destrutivo
+end (ensaio)
+
+[MATERIAIS]
+guarda-corpo
+guarda corpo metálico
+guarda corpo de alumínio
+corrimão
+corrimão de alumínio
+corrimão metálico
+corrimão de aço inox
+gradil
+gradil metálico
+alambrado
+escada metálica
+escada marinheiro
+passarela metálica
+esquadria metálica
+esquadria de alumínio
+esquadria de ferro
+porta de aço
+porta metálica
+porta corta-fogo
+janela metálica
+janela de alumínio
+portão metálico
+portão de aço
+portão basculante
+grade metálica
+grade de proteção
+chapa de aço
+chapa metálica
+perfil metálico
+perfil de alumínio
+tubo metálico estrutural
+eletrodo de solda
+eletrodo revestido
+arame de solda mig
+vareta de solda tig
+tinta anticorrosiva
+tinta epóxi
+primer industrial
+abrasivo para jateamento
+granalha de aço
+tanque metálico
+vaso de pressão
+
+[EXCLUSAO]
+solda de dente
+solda dentária
+software
+consultoria jurídica
+locação de veículo
+locação de veiculos
+serviço de limpeza urbana
+coleta de lixo
+transporte escolar
+fornecimento de refeição
+merenda escolar
+impressão gráfica
+material de expediente
+gênero alimentício
+medicamento
+material hospitalar
+material esportivo
+material didático
