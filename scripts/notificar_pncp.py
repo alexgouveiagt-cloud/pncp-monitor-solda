@@ -1,0 +1,388 @@
+#!/usr/bin/env python3
+"""
+Monitor de licitações do PNCP -> Telegram
+Segmento: soldagem, caldeiraria, pintura industrial, fabricação de
+guarda-corpo, corrimão e esquadrias.
+
+O que este script faz, em ordem:
+  1. Lê as palavras-chave (categorias SERVICOS e MATERIAIS) e a lista
+     de exclusão em palavras_chave.txt
+  2. Consulta a API pública do PNCP (sem necessidade de login),
+     endpoint "contratações com período de recebimento de propostas
+     em aberto" (/v1/contratacoes/proposta), para as modalidades de
+     interesse (Pregão Eletrônico, Dispensa, Concorrência)
+  3. Filtra as que batem com alguma palavra-chave positiva (serviço
+     OU material) E não batem com nenhum termo de exclusão
+  4. Classifica cada licitação como SERVIÇO ou MATERIAL: primeiro
+     tenta usar o campo oficial dos itens (materialOuServico); se a
+     consulta de itens falhar, cai para classificação por palavra-
+     chave (qual lista bateu primeiro)
+  5. Ignora as que já foram enviadas antes (guardadas em enviados.json)
+  6. Envia cada licitação como uma mensagem separada no Telegram,
+     organizadas em dois blocos -- 🔧 SERVIÇOS e 📦 MATERIAIS --
+     mostrando órgão, UASG/número da compra, modalidade, encerramento
+     e link de acesso
+  7. Salva o registro do que já foi enviado
+
+Sobre UASG: o PNCP não usa "UASG" como nome de campo, mas para órgãos
+federais o campo unidadeOrgao.codigoUnidade É o código UASG (mesmo
+código usado no Comprasnet/compras.gov.br). O número da compra vem no
+campo numeroCompra. Órgãos estaduais/municipais não têm código UASG
+-- por isso a mensagem mostra "UASG/Unidade" e cai para o código de
+unidade genérico quando não é federal.
+"""
+
+import json
+import os
+import re
+import time
+import unicodedata
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import requests
+
+# --------------------------------------------------------------------
+# Configuração
+# --------------------------------------------------------------------
+BASE_URL = "https://pncp.gov.br/api/consulta"
+MODALIDADES = [6, 8, 4]  # 6=Pregão Eletrônico, 8=Dispensa, 4=Concorrência Eletrônica
+JANELA_DIAS = 15          # busca licitações com proposta aberta até N dias à frente
+TAMANHO_PAGINA = 50
+MAX_PAGINAS = 20           # trava de segurança por modalidade
+
+RAIZ = Path(__file__).resolve().parent.parent
+ARQ_PALAVRAS = RAIZ / "palavras_chave.txt"
+ARQ_ENVIADOS = RAIZ / "enviados.json"
+
+TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "")
+
+
+# --------------------------------------------------------------------
+# Utilidades de texto
+# --------------------------------------------------------------------
+def normalizar(texto: str) -> str:
+    """minúsculas, sem acento, espaços colapsados -- pra comparar bem."""
+    if not texto:
+        return ""
+    texto = texto.lower()
+    texto = unicodedata.normalize("NFKD", texto).encode("ascii", "ignore").decode("ascii")
+    texto = re.sub(r"\s+", " ", texto).strip()
+    return texto
+
+
+def carregar_palavras_chave():
+    """Lê palavras_chave.txt e devolve (servicos, materiais, exclusao),
+    cada uma como lista de termos já normalizados."""
+    servicos, materiais, exclusao = [], [], []
+    secao_atual = None
+    with open(ARQ_PALAVRAS, "r", encoding="utf-8") as f:
+        for linha in f:
+            linha = linha.strip()
+            if not linha or linha.startswith("#"):
+                continue
+            if linha == "[SERVICOS]":
+                secao_atual = servicos
+                continue
+            if linha == "[MATERIAIS]":
+                secao_atual = materiais
+                continue
+            if linha == "[EXCLUSAO]":
+                secao_atual = exclusao
+                continue
+            if secao_atual is not None:
+                secao_atual.append(normalizar(linha))
+    return servicos, materiais, exclusao
+
+
+def bate_com_alguma(texto_norm: str, termos: list) -> str | None:
+    """Devolve o primeiro termo da lista que aparece no texto, ou None."""
+    for termo in termos:
+        if termo and termo in texto_norm:
+            return termo
+    return None
+
+
+# --------------------------------------------------------------------
+# Persistência simples (enviados.json)
+# --------------------------------------------------------------------
+def carregar_enviados() -> set:
+    if not ARQ_ENVIADOS.exists():
+        return set()
+    try:
+        with open(ARQ_ENVIADOS, "r", encoding="utf-8") as f:
+            return set(json.load(f))
+    except (json.JSONDecodeError, FileNotFoundError):
+        return set()
+
+
+def salvar_enviados(enviados: set):
+    with open(ARQ_ENVIADOS, "w", encoding="utf-8") as f:
+        json.dump(sorted(enviados), f, ensure_ascii=False, indent=2)
+
+
+# --------------------------------------------------------------------
+# Chamadas HTTP com retry / backoff
+# --------------------------------------------------------------------
+def requisitar_com_retry(url: str, params: dict, tentativas: int = 5):
+    espera = 2
+    for tentativa in range(1, tentativas + 1):
+        try:
+            resp = requests.get(url, params=params, headers={"accept": "*/*"}, timeout=30)
+            if resp.status_code == 429:
+                print(f"  Rate limit (429). Aguardando {espera}s... (tentativa {tentativa})")
+                time.sleep(espera)
+                espera *= 2
+                continue
+            if resp.status_code == 204:
+                return {"data": [], "totalPaginas": 0}
+            resp.raise_for_status()
+            return resp.json()
+        except requests.exceptions.RequestException as e:
+            print(f"  Erro de rede ({e}). Aguardando {espera}s... (tentativa {tentativa})")
+            time.sleep(espera)
+            espera *= 2
+    print(f"  Falhou após {tentativas} tentativas: {url}")
+    return {"data": [], "totalPaginas": 0}
+
+
+def buscar_licitacoes_abertas():
+    """Consulta /v1/contratacoes/proposta para cada modalidade de
+    interesse e devolve a lista bruta de contratações."""
+    data_final = (datetime.now() + timedelta(days=JANELA_DIAS)).strftime("%Y%m%d")
+    resultados = []
+    for modalidade in MODALIDADES:
+        pagina = 1
+        while pagina <= MAX_PAGINAS:
+            params = {
+                "dataFinal": data_final,
+                "codigoModalidadeContratacao": modalidade,
+                "pagina": pagina,
+                "tamanhoPagina": TAMANHO_PAGINA,
+            }
+            print(f"Consultando modalidade {modalidade}, página {pagina}...")
+            dados = requisitar_com_retry(f"{BASE_URL}/v1/contratacoes/proposta", params)
+            lote = dados.get("data", [])
+            if not lote:
+                break
+            resultados.extend(lote)
+            total_paginas = dados.get("totalPaginas", 1)
+            if pagina >= total_paginas:
+                break
+            pagina += 1
+            time.sleep(0.4)  # não martelar a API
+    return resultados
+
+
+def classificar_material_ou_servico(item: dict) -> str | None:
+    """Tenta confirmar via API de itens se a contratação é
+    predominantemente MATERIAL ou SERVIÇO. Devolve 'M', 'S' ou None se
+    não conseguir consultar (nesse caso o chamador usa fallback por
+    palavra-chave)."""
+    cnpj = item.get("orgaoEntidade", {}).get("cnpj")
+    ano = item.get("anoCompra")
+    sequencial = item.get("sequencialCompra")
+    if not (cnpj and ano and sequencial):
+        return None
+    url = f"{BASE_URL}/v1/orgaos/{cnpj}/compras/{ano}/{sequencial}/itens"
+    try:
+        resp = requests.get(url, headers={"accept": "*/*"}, timeout=15)
+        if resp.status_code != 200:
+            return None
+        itens = resp.json()
+        if not itens:
+            return None
+        materiais = sum(1 for i in itens if i.get("materialOuServico") == "M")
+        servicos = sum(1 for i in itens if i.get("materialOuServico") == "S")
+        if materiais == 0 and servicos == 0:
+            return None
+        return "M" if materiais >= servicos else "S"
+    except requests.exceptions.RequestException:
+        return None
+
+
+# --------------------------------------------------------------------
+# UASG / número da compra / link
+# --------------------------------------------------------------------
+def uasg_e_numero_compra(item: dict):
+    """Para licitações do compras.gov.br, o código da unidade
+    compradora do PNCP (unidadeOrgao.codigoUnidade) É o UASG (o PNCP
+    reaproveita o mesmo cadastro do sistema federal SIASG/ComprasNet).
+    O número da compra vem pronto no campo numeroCompra."""
+    unidade = item.get("unidadeOrgao", {}) or {}
+    codigo_unidade = unidade.get("codigoUnidade")
+    numero_compra = item.get("numeroCompra")
+    usuario = normalizar(item.get("usuarioNome", ""))
+    eh_comprasgov = "comprasnet" in usuario or "compras.gov" in usuario or "comprasgov" in usuario
+    return codigo_unidade, numero_compra, eh_comprasgov
+
+
+def montar_link(item: dict) -> str:
+    link = item.get("linkSistemaOrigem")
+    if link:
+        return link
+    # fallback: monta o link direto da página pública do PNCP
+    cnpj = item.get("orgaoEntidade", {}).get("cnpj", "")
+    ano = item.get("anoCompra", "")
+    sequencial = item.get("sequencialCompra", "")
+    if cnpj and ano and sequencial:
+        return f"https://pncp.gov.br/app/editais/{cnpj}/{ano}/{sequencial}"
+    return "sem link direto"
+
+
+# --------------------------------------------------------------------
+# Montagem das mensagens
+# --------------------------------------------------------------------
+def formatar_data(data_str: str) -> str:
+    if not data_str:
+        return "não informado"
+    try:
+        dt = datetime.fromisoformat(data_str.replace("Z", "+00:00"))
+        return dt.strftime("%d/%m/%Y %H:%M")
+    except ValueError:
+        return data_str
+
+
+def montar_mensagem_item(item: dict, categoria: str, termo_encontrado: str) -> str:
+    orgao = item.get("orgaoEntidade", {}).get("razaosocial", "não informado")
+    unidade = item.get("unidadeOrgao", {}).get("nomeUnidade", "")
+    municipio = item.get("unidadeOrgao", {}).get("municipioNome", "")
+    uf = item.get("unidadeOrgao", {}).get("ufSigla", "")
+    modalidade = item.get("modalidadeNome", "não informado")
+    objeto = item.get("objetoCompra", "não informado")
+    encerramento = formatar_data(item.get("dataEncerramentoProposta"))
+    codigo_unidade, numero_compra, eh_comprasgov = uasg_e_numero_compra(item)
+    link = montar_link(item)
+
+    icone = "🔧" if categoria == "S" else "📦"
+    rotulo = "SERVIÇO" if categoria == "S" else "MATERIAL"
+
+    linhas = [
+        f"{icone} <b>{rotulo}</b> — {modalidade}",
+        f"<b>Órgão:</b> {orgao}",
+    ]
+    if unidade:
+        linhas.append(f"<b>Unidade:</b> {unidade}")
+    if municipio or uf:
+        linhas.append(f"<b>Local:</b> {municipio}/{uf}")
+    if codigo_unidade:
+        rotulo_uasg = "UASG" if eh_comprasgov else "Cód. Unidade"
+        linhas.append(f"<b>{rotulo_uasg}:</b> {codigo_unidade}")
+    if numero_compra:
+        linhas.append(f"<b>Nº da Compra:</b> {numero_compra}")
+    linhas.append(f"<b>Encerramento das propostas:</b> {encerramento}")
+    linhas.append(f"<b>Palavra-chave:</b> {termo_encontrado}")
+    linhas.append(f"<b>Objeto:</b> {objeto[:500]}")
+    linhas.append(f"<b>Link:</b> {link}")
+    return "\n".join(linhas)
+
+
+# --------------------------------------------------------------------
+# Telegram
+# --------------------------------------------------------------------
+def enviar_telegram(mensagem: str):
+    if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
+        print("AVISO: TELEGRAM_BOT_TOKEN ou TELEGRAM_CHAT_ID não configurados.")
+        return
+    url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
+    payload = {
+        "chat_id": TELEGRAM_CHAT_ID,
+        "text": mensagem,
+        "parse_mode": "HTML",
+        "disable_web_page_preview": True,
+    }
+    tentativas = 4
+    espera = 2
+    for tentativa in range(1, tentativas + 1):
+        try:
+            resp = requests.post(url, json=payload, timeout=20)
+            if resp.status_code == 200:
+                return
+            print(f"  Telegram respondeu {resp.status_code}: {resp.text[:200]}")
+        except requests.exceptions.ReadTimeout:
+            print(f"  Timeout no Telegram, tentando de novo... ({tentativa})")
+        except requests.exceptions.RequestException as e:
+            print(f"  Erro no Telegram: {e}")
+        time.sleep(espera)
+        espera *= 2
+
+
+# --------------------------------------------------------------------
+# Fluxo principal
+# --------------------------------------------------------------------
+def main():
+    servicos_kw, materiais_kw, exclusao_kw = carregar_palavras_chave()
+    enviados = carregar_enviados()
+
+    print("Buscando licitações com propostas em aberto no PNCP...")
+    licitacoes = buscar_licitacoes_abertas()
+    print(f"Total bruto encontrado: {len(licitacoes)}")
+
+    novas_servico = []
+    novas_material = []
+
+    for item in licitacoes:
+        numero_controle = item.get("numeroControlePNCP")
+        if not numero_controle or numero_controle in enviados:
+            continue
+
+        texto_busca = normalizar(
+            f"{item.get('objetoCompra', '')} {item.get('informacaoComplementar', '')}"
+        )
+
+        if bate_com_alguma(texto_busca, exclusao_kw):
+            continue
+
+        termo_servico = bate_com_alguma(texto_busca, servicos_kw)
+        termo_material = bate_com_alguma(texto_busca, materiais_kw)
+
+        if not termo_servico and not termo_material:
+            continue
+
+        # tenta confirmar via API de itens; se não conseguir, usa a
+        # palavra-chave que bateu como critério (prioriza serviço,
+        # que é o foco principal deste segmento)
+        categoria_oficial = classificar_material_ou_servico(item)
+        if categoria_oficial == "S" and termo_servico:
+            categoria, termo = "S", termo_servico
+        elif categoria_oficial == "M" and termo_material:
+            categoria, termo = "M", termo_material
+        elif termo_servico:
+            categoria, termo = "S", termo_servico
+        else:
+            categoria, termo = "M", termo_material
+
+        mensagem = montar_mensagem_item(item, categoria, termo)
+        if categoria == "S":
+            novas_servico.append((numero_controle, mensagem))
+        else:
+            novas_material.append((numero_controle, mensagem))
+
+    total_novas = len(novas_servico) + len(novas_material)
+    if total_novas == 0:
+        print("Nada novo desta vez. Encerrando sem enviar mensagem.")
+        return
+
+    print(f"Novas licitações -- Serviços: {len(novas_servico)} | Materiais: {len(novas_material)}")
+
+    if novas_servico:
+        enviar_telegram(f"🔧 <b>{len(novas_servico)} nova(s) licitação(ões) de SERVIÇO</b>")
+        for numero_controle, mensagem in novas_servico:
+            enviar_telegram(mensagem)
+            enviados.add(numero_controle)
+            time.sleep(1.5)
+
+    if novas_material:
+        enviar_telegram(f"📦 <b>{len(novas_material)} nova(s) licitação(ões) de MATERIAL</b>")
+        for numero_controle, mensagem in novas_material:
+            enviar_telegram(mensagem)
+            enviados.add(numero_controle)
+            time.sleep(1.5)
+
+    salvar_enviados(enviados)
+    print("Concluído.")
+
+
+if __name__ == "__main__":
+    main()
