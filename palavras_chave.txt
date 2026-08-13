@@ -10,98 +10,244 @@
 #  - [EXCLUSAO] = se o texto do edital contiver qualquer termo daqui,
 #    o edital é descartado mesmo que bata com uma palavra-chave acima
 #    (evita falso positivo)
-# Uma mesma licitação pode aparecer nas duas listas (ex: "fabricação
-# e instalação de guarda-corpo") — nesse caso ela entra no bloco de
-# SERVIÇOS, que é o mais abrangente.
+# Lista revisada para ser mais abrangente -- prefere pegar um pregão
+# a mais que possa não interessar do que deixar escapar um que
+# interessa. Revise periodicamente os resultados e ajuste.
 # =====================================================================
 
 [SERVICOS]
+guarda corpo
+metal
+corrimão
+grade
 solda
 soldagem
 soldador
+soldadores
 serviço de solda
 serviço de soldagem
 solda mig
 solda tig
+solda mag
+mig/mag
 solda elétrica
 solda oxiacetilênica
+solda de tubulação
 corte e solda
+corte a plasma
+corte a laser metal
 caldeiraria
 caldeireiro
+caldeireiros
 montagem industrial
 montagem eletromecânica
 montagem de estrutura metálica
+montagem de estruturas metálicas
 fabricação de estrutura metálica
+fabricação de estruturas metálicas
+fabricação de estrutura de aço
 manutenção de estrutura metálica
+manutenção de estruturas metálicas
 recuperação estrutural metálica
+reforma de estrutura metálica
 pintura industrial
 pintura anticorrosiva
+pintura de estrutura metálica
 jateamento abrasivo
 jateamento industrial
 jato de areia
 jato de granalha
+jato
+passarela metálica
+
 pintura epóxi
 aplicação de primer
 galvanização
+galvanização a fogo
 metalização
 tratamento de superfície metálica
+tratamento anticorrosivo
 instalação de guarda-corpo
+instalação de guarda corpo
 instalação de corrimão
+instalação de esquadria
 fabricação e instalação de esquadria
+fabricação e instalação de guarda-corpo
 serralheria
 serviço de serralheria
 funilaria industrial
+funilaria
 usinagem
+usinagem cnc
 torno mecânico
 fresagem
+dobra de chapa
+calandra
+puncionadeira
 manutenção industrial
+manutenção mecânica
+manutenção predial metálica
 inspeção de solda
 ensaio não destrutivo
-end (ensaio)
+ensaios não destrutivos
+qualificação de soldador
+qualificação de procedimento de solda
+manutenção de caldeira
+manutenção de caldeiras
+manutenção de vaso de pressão
+manutenção de tubulação industrial
+rede de ar comprimido
+ponte rolante
+manutenção de ponte rolante
+talha elétrica
+guincho industrial
+elevador de carga industrial
+automatização de portão
+motorização de portão
+instalação de telhado metálico
+instalação de cobertura metálica
+montagem de galpão metálico
+fabricação de galpão metálico
+fabricação de silo metálico
+solda de tanque
+solda de vaso de pressão
+escada metálica
+escada marinheiro
+escada tipo marinheiro
+passarela metálica
+plataforma metálica
+esquadria metálica
+esquadria de alumínio
+esquadria de ferro
+esquadrias em geral
+porta de aço
+porta metálica
+porta corta-fogo
+porta de enrolar
+janela metálica
+janela de alumínio
+janela basculante
+portão metálico
+portão de aço
+portão basculante
+portão de correr
+portão eletrônico
+grade metálica
+grade de proteção
+brise metálico
+telha metálica
+telha de aço
+cobertura metálica
+estrutura metálica
+estrutura de aço
+galpão metálico
+container metálico
+chapa de aço
+chapa metálica
+chapa xadrez
+perfil metálico
+perfil de aço
+perfil de alumínio
+viga metálica
+viga de aço
+tubo metálico estrutural
+tubo de aço carbono
+eletrodo de solda
+eletrodo revestido
+arame de solda mig
+arame mig
+vareta de solda tig
+vareta tig
+tinta anticorrosiva
+tinta epóxi
+tinta industrial
+primer industrial
+fundo anticorrosivo
+abrasivo para jateamento
+granalha de aço
+areia para jateamento
+tanque metálico
+vaso de pressão
+silo metálico
+container industrial
 
 [MATERIAIS]
 guarda-corpo
+guarda corpo
 guarda corpo metálico
 guarda corpo de alumínio
+guarda corpo de aço inox
 corrimão
 corrimão de alumínio
 corrimão metálico
 corrimão de aço inox
+corrimão de ferro
 gradil
 gradil metálico
+gradil de proteção
 alambrado
+tela de alambrado
+cerca metálica
+cerca de proteção
 escada metálica
 escada marinheiro
+escada tipo marinheiro
 passarela metálica
+plataforma metálica
 esquadria metálica
 esquadria de alumínio
 esquadria de ferro
+esquadrias em geral
 porta de aço
 porta metálica
 porta corta-fogo
+porta de enrolar
 janela metálica
 janela de alumínio
+janela basculante
 portão metálico
 portão de aço
 portão basculante
+portão de correr
+portão eletrônico
 grade metálica
 grade de proteção
+brise metálico
+telha metálica
+telha de aço
+cobertura metálica
+estrutura metálica
+estrutura de aço
+galpão metálico
+container metálico
 chapa de aço
 chapa metálica
+chapa xadrez
 perfil metálico
+perfil de aço
 perfil de alumínio
+viga metálica
+viga de aço
 tubo metálico estrutural
+tubo de aço carbono
 eletrodo de solda
 eletrodo revestido
 arame de solda mig
+arame mig
 vareta de solda tig
+vareta tig
 tinta anticorrosiva
 tinta epóxi
+tinta industrial
 primer industrial
+fundo anticorrosivo
 abrasivo para jateamento
 granalha de aço
+areia para jateamento
 tanque metálico
 vaso de pressão
+silo metálico
+container industrial
 
 [EXCLUSAO]
 solda de dente
@@ -122,3 +268,6 @@ medicamento
 material hospitalar
 material esportivo
 material didático
+brinquedo
+uniforme escolar
+livro didático
