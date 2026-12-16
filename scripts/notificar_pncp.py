@@ -49,7 +49,7 @@ BASE_URL = "https://pncp.gov.br/api/consulta"
 MODALIDADES = [6, 8, 4]  # 6=Pregão Eletrônico, 8=Dispensa, 4=Concorrência Eletrônica
 JANELA_DIAS = 15          # busca licitações com proposta aberta até N dias à frente
 TAMANHO_PAGINA = 50
-MAX_PAGINAS = 20           # trava de segurança por modalidade
+MAX_PAGINAS = 1000         # trava de segurança por modalidade (a API só aceita 50 por página)
 
 RAIZ = Path(__file__).resolve().parent.parent
 ARQ_PALAVRAS = RAIZ / "palavras_chave.txt"
@@ -125,7 +125,7 @@ def salvar_enviados(enviados: set):
 # --------------------------------------------------------------------
 # Chamadas HTTP com retry / backoff
 # --------------------------------------------------------------------
-def requisitar_com_retry(url: str, params: dict, tentativas: int = 5):
+def requisitar_com_retry(url: str, params: dict, tentativas: int = 8):
     espera = 2
     for tentativa in range(1, tentativas + 1):
         try:
@@ -133,7 +133,7 @@ def requisitar_com_retry(url: str, params: dict, tentativas: int = 5):
             if resp.status_code == 429:
                 print(f"  Rate limit (429). Aguardando {espera}s... (tentativa {tentativa})")
                 time.sleep(espera)
-                espera *= 2
+                espera = min(espera * 2, 60)
                 continue
             if resp.status_code == 204:
                 return {"data": [], "totalPaginas": 0}
@@ -142,9 +142,9 @@ def requisitar_com_retry(url: str, params: dict, tentativas: int = 5):
         except requests.exceptions.RequestException as e:
             print(f"  Erro de rede ({e}). Aguardando {espera}s... (tentativa {tentativa})")
             time.sleep(espera)
-            espera *= 2
+            espera = min(espera * 2, 60)
     print(f"  Falhou após {tentativas} tentativas: {url}")
-    return {"data": [], "totalPaginas": 0}
+    return None
 
 
 def buscar_licitacoes_abertas():
@@ -152,8 +152,10 @@ def buscar_licitacoes_abertas():
     interesse e devolve a lista bruta de contratações."""
     data_final = (datetime.now() + timedelta(days=JANELA_DIAS)).strftime("%Y%m%d")
     resultados = []
+    paginas_com_falha = []
     for modalidade in MODALIDADES:
         pagina = 1
+        total_paginas = None
         while pagina <= MAX_PAGINAS:
             params = {
                 "dataFinal": data_final,
@@ -161,8 +163,17 @@ def buscar_licitacoes_abertas():
                 "pagina": pagina,
                 "tamanhoPagina": TAMANHO_PAGINA,
             }
-            print(f"Consultando modalidade {modalidade}, página {pagina}...")
+            print(f"Consultando modalidade {modalidade}, página {pagina}/{total_paginas or '?'}...")
             dados = requisitar_com_retry(f"{BASE_URL}/v1/contratacoes/proposta", params)
+            if dados is None:
+                # Página falhou mesmo após as tentativas: pula só esta página
+                # (não abandona o restante da modalidade).
+                paginas_com_falha.append((modalidade, pagina))
+                if total_paginas is not None and pagina < total_paginas:
+                    pagina += 1
+                    time.sleep(5)
+                    continue
+                break
             lote = dados.get("data", [])
             if not lote:
                 break
@@ -172,6 +183,8 @@ def buscar_licitacoes_abertas():
                 break
             pagina += 1
             time.sleep(0.4)  # não martelar a API
+    if paginas_com_falha:
+        print(f"ATENÇÃO: {len(paginas_com_falha)} página(s) não puderam ser lidas: {paginas_com_falha}")
     return resultados
 
 
