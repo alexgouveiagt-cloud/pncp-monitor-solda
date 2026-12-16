@@ -2,11 +2,18 @@ name: Monitor PNCP - Solda/Caldeiraria/Pintura Industrial
 
 on:
   schedule:
-    - cron: "17 9 * * *"   # 1 vez por dia: 09h17 UTC = 06h17 em horário de Brasília
-  workflow_dispatch: {}     # permite rodar manualmente pelo botão "Run workflow" no GitHub
+    # A cada 6 horas: 03h41, 09h41, 15h41 e 21h41 UTC
+    # = 00h41, 06h41, 12h41 e 18h41 em horário de Brasília
+    - cron: "41 3,9,15,21 * * *"
+  workflow_dispatch:        # permite rodar manualmente pelo botão "Run workflow" no GitHub
+    inputs:
+      data_inicial:
+        description: "Opcional: varrer editais publicados a partir desta data (AAAAMMDD). Em branco = continua do último edital lido."
+        required: false
+        default: ""
 
 permissions:
-  contents: write            # necessário para o robô poder commitar o enviados.json atualizado
+  contents: write            # necessário para o robô salvar enviados.json e ultima_varredura.json
 
 concurrency:
   group: salvar-repositorio
@@ -32,14 +39,17 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          DATA_INICIAL: ${{ github.event.inputs.data_inicial }}
         run: python scripts/notificar_pncp.py
 
-      - name: Salvar licitações já notificadas
+      - name: Salvar licitações já notificadas e ponto de parada
+        if: always()
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add enviados.json
+          [ -f ultima_varredura.json ] && git add ultima_varredura.json
           git diff --quiet --cached && exit 0
-          git commit -m "Atualiza lista de licitações já notificadas"
+          git commit -m "Atualiza licitações notificadas e ponto de parada da varredura"
           git pull --rebase --autostash
           git push

@@ -8,9 +8,9 @@ O que este script faz, em ordem:
   1. Lê as palavras-chave (categorias SERVICOS e MATERIAIS) e a lista
      de exclusão em palavras_chave.txt
   2. Consulta a API pública do PNCP (sem necessidade de login),
-     endpoint "contratações com período de recebimento de propostas
-     em aberto" (/v1/contratacoes/proposta), para as modalidades de
-     interesse (Pregão Eletrônico, Dispensa, Concorrência)
+     endpoint de editais publicados (/v1/contratacoes/publicacao),
+     a partir do último edital lido (ultima_varredura.json), e mantém
+     só os que ainda recebem proposta
   3. Filtra as que batem com alguma palavra-chave positiva (serviço
      OU material) E não batem com nenhum termo de exclusão
   4. Classifica cada licitação como SERVIÇO ou MATERIAL: primeiro
@@ -46,14 +46,21 @@ import requests
 # Configuração
 # --------------------------------------------------------------------
 BASE_URL = "https://pncp.gov.br/api/consulta"
-MODALIDADES = [6, 8, 4]  # 6=Pregão Eletrônico, 8=Dispensa, 4=Concorrência Eletrônica
-JANELA_DIAS = 15          # busca licitações com proposta aberta até N dias à frente
+# 6=Pregão Eletrônico, 4=Concorrência Eletrônica, 5=Concorrência Presencial,
+# 7=Pregão Presencial, 8=Dispensa
+MODALIDADES = [6, 4, 5, 7, 8]
+# Primeira varredura (quando ainda não existe ultima_varredura.json):
+DATA_INICIO_PADRAO = "2026-12-14"
 TAMANHO_PAGINA = 50
 MAX_PAGINAS = 1000         # trava de segurança por modalidade (a API só aceita 50 por página)
 
 RAIZ = Path(__file__).resolve().parent.parent
 ARQ_PALAVRAS = RAIZ / "palavras_chave.txt"
 ARQ_ENVIADOS = RAIZ / "enviados.json"
+# Guarda a data/hora de publicação do último edital lido. A próxima
+# varredura começa dali (com sobreposição de segurança; repetidos são
+# barrados pelo enviados.json).
+ARQ_CONTROLE = RAIZ / "ultima_varredura.json"
 
 TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "")
@@ -72,36 +79,53 @@ def normalizar(texto: str) -> str:
     return texto
 
 
+CNAE_POR_TERMO = {}  # termo normalizado -> rótulo do CNAE (linhas "@CNAE ...")
+
+
 def carregar_palavras_chave():
     """Lê palavras_chave.txt e devolve (servicos, materiais, exclusao),
-    cada uma como lista de termos já normalizados."""
+    cada uma como lista de termos já normalizados. Linhas começando com
+    "@CNAE" definem o CNAE dos termos que vêm logo abaixo delas."""
     servicos, materiais, exclusao = [], [], []
     secao_atual = None
+    cnae_atual = ""
     with open(ARQ_PALAVRAS, "r", encoding="utf-8") as f:
         for linha in f:
             linha = linha.strip()
             if not linha or linha.startswith("#"):
                 continue
+            if linha.startswith("@CNAE"):
+                cnae_atual = linha[len("@CNAE"):].strip()
+                continue
             if linha == "[SERVICOS]":
-                secao_atual = servicos
+                secao_atual, cnae_atual = servicos, ""
                 continue
             if linha == "[MATERIAIS]":
-                secao_atual = materiais
+                secao_atual, cnae_atual = materiais, ""
                 continue
             if linha == "[EXCLUSAO]":
-                secao_atual = exclusao
+                secao_atual, cnae_atual = exclusao, ""
                 continue
             if secao_atual is not None:
-                secao_atual.append(normalizar(linha))
+                termo = normalizar(linha)
+                if termo and termo not in secao_atual:
+                    secao_atual.append(termo)
+                    if cnae_atual and secao_atual is not exclusao:
+                        CNAE_POR_TERMO.setdefault(termo, cnae_atual)
     return servicos, materiais, exclusao
 
 
 def bate_com_alguma(texto_norm: str, termos: list) -> str | None:
     """Devolve o primeiro termo da lista que aparece no texto, ou None."""
+    # O termo precisa começar no início de uma palavra: "cais" não bate
+    # com "locais", mas "metal" continua batendo com "metalica".
+    # Se vários termos baterem, fica o mais específico (o mais longo).
+    melhor = None
     for termo in termos:
-        if termo and termo in texto_norm:
-            return termo
-    return None
+        if termo and re.search(r"(?<![a-z0-9])" + re.escape(termo), texto_norm):
+            if melhor is None or len(termo) > len(melhor):
+                melhor = termo
+    return melhor
 
 
 # --------------------------------------------------------------------
@@ -147,10 +171,23 @@ def requisitar_com_retry(url: str, params: dict, tentativas: int = 8):
     return None
 
 
-def buscar_licitacoes_abertas():
-    """Consulta /v1/contratacoes/proposta para cada modalidade de
-    interesse e devolve a lista bruta de contratações."""
-    data_final = (datetime.now() + timedelta(days=JANELA_DIAS)).strftime("%Y%m%d")
+def carregar_controle() -> dict:
+    if ARQ_CONTROLE.exists():
+        try:
+            return json.loads(ARQ_CONTROLE.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            pass
+    return {}
+
+
+def salvar_controle(dados: dict):
+    ARQ_CONTROLE.write_text(json.dumps(dados, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def buscar_licitacoes_publicadas(data_inicial: str, data_final: str):
+    """Consulta /v1/contratacoes/publicacao (editais publicados entre
+    data_inicial e data_final, formato AAAAMMDD) para cada modalidade.
+    Devolve (lista_bruta, paginas_com_falha)."""
     resultados = []
     paginas_com_falha = []
     for modalidade in MODALIDADES:
@@ -158,13 +195,14 @@ def buscar_licitacoes_abertas():
         total_paginas = None
         while pagina <= MAX_PAGINAS:
             params = {
+                "dataInicial": data_inicial,
                 "dataFinal": data_final,
                 "codigoModalidadeContratacao": modalidade,
                 "pagina": pagina,
                 "tamanhoPagina": TAMANHO_PAGINA,
             }
             print(f"Consultando modalidade {modalidade}, página {pagina}/{total_paginas or '?'}...")
-            dados = requisitar_com_retry(f"{BASE_URL}/v1/contratacoes/proposta", params)
+            dados = requisitar_com_retry(f"{BASE_URL}/v1/contratacoes/publicacao", params)
             if dados is None:
                 # Página falhou mesmo após as tentativas: pula só esta página
                 # (não abandona o restante da modalidade).
@@ -185,7 +223,18 @@ def buscar_licitacoes_abertas():
             time.sleep(0.4)  # não martelar a API
     if paginas_com_falha:
         print(f"ATENÇÃO: {len(paginas_com_falha)} página(s) não puderam ser lidas: {paginas_com_falha}")
-    return resultados
+    return resultados, paginas_com_falha
+
+
+def proposta_ainda_aberta(item: dict, agora: datetime) -> bool:
+    """Só interessa edital que ainda recebe proposta."""
+    fim = item.get("dataEncerramentoProposta")
+    if not fim:
+        return False
+    try:
+        return datetime.fromisoformat(fim.replace("Z", "")) > agora
+    except ValueError:
+        return True
 
 
 def classificar_material_ou_servico(item: dict) -> str | None:
@@ -311,7 +360,8 @@ def formatar_data(data_str: str) -> str:
 
 
 def montar_mensagem_item(item: dict, categoria: str, termo_encontrado: str, gratuita: bool) -> str:
-    orgao = item.get("orgaoEntidade", {}).get("razaosocial", "não informado")
+    orgao_info = item.get("orgaoEntidade", {}) or {}
+    orgao = orgao_info.get("razaoSocial") or orgao_info.get("razaosocial") or "não informado"
     unidade = item.get("unidadeOrgao", {}).get("nomeUnidade", "")
     municipio = item.get("unidadeOrgao", {}).get("municipioNome", "")
     uf = item.get("unidadeOrgao", {}).get("ufSigla", "")
@@ -343,6 +393,9 @@ def montar_mensagem_item(item: dict, categoria: str, termo_encontrado: str, grat
     linhas.append(f"<b>Valor total estimado:</b> {valor_estimado}")
     linhas.append(f"<b>Encerramento das propostas:</b> {encerramento}")
     linhas.append(f"<b>Palavra-chave:</b> {termo_encontrado}")
+    cnae = CNAE_POR_TERMO.get(termo_encontrado)
+    if cnae:
+        linhas.append(f"<b>CNAE relacionado:</b> {cnae}")
     linhas.append(f"<b>Objeto:</b> {objeto[:500]}")
     linhas.append(f"<b>Link:</b> {link}")
     return "\n".join(linhas)
@@ -385,9 +438,35 @@ def main():
     servicos_kw, materiais_kw, exclusao_kw = carregar_palavras_chave()
     enviados = carregar_enviados()
 
-    print("Buscando licitações com propostas em aberto no PNCP...")
-    licitacoes = buscar_licitacoes_abertas()
+    # Horário de Brasília (o PNCP grava as datas em horário de Brasília)
+    agora = datetime.utcnow() - timedelta(hours=3)
+    controle = carregar_controle()
+    data_manual = os.environ.get("DATA_INICIAL", "").strip()
+    if re.fullmatch(r"\d{8}", data_manual):
+        inicio = datetime.strptime(data_manual, "%Y%m%d")
+        print(f"Data inicial informada manualmente: {inicio:%d/%m/%Y}")
+    elif controle.get("ultima_publicacao"):
+        inicio = datetime.fromisoformat(controle["ultima_publicacao"])
+    else:
+        inicio = datetime.fromisoformat(DATA_INICIO_PADRAO)
+
+    data_inicial = inicio.strftime("%Y%m%d")
+    data_final = agora.strftime("%Y%m%d")
+    print(f"Buscando editais publicados no PNCP de {inicio:%d/%m/%Y %H:%M} até agora...")
+    licitacoes, falhas = buscar_licitacoes_publicadas(data_inicial, data_final)
     print(f"Total bruto encontrado: {len(licitacoes)}")
+
+    # Ponto de parada: publicação mais recente lida nesta varredura.
+    datas = [i.get("dataPublicacaoPncp") for i in licitacoes if i.get("dataPublicacaoPncp")]
+    ultima_lida = max(datas) if datas else None
+    if ultima_lida and not falhas:
+        controle["ultima_publicacao"] = ultima_lida
+    elif falhas:
+        print("Houve páginas com falha: o ponto de parada não avança (próxima varredura repete o período).")
+    controle["ultima_execucao"] = agora.strftime("%Y-%m-%dT%H:%M:%S")
+    salvar_controle(controle)
+
+    analisadas_abertas = 0
 
     # 4 grupos: serviço/material x gratuita/paga
     grupos = {
@@ -401,6 +480,9 @@ def main():
         numero_controle = item.get("numeroControlePNCP")
         if not numero_controle or numero_controle in enviados:
             continue
+        if not proposta_ainda_aberta(item, agora):
+            continue
+        analisadas_abertas += 1
 
         texto_busca = normalizar(
             f"{item.get('objetoCompra', '')} {item.get('informacaoComplementar', '')}"
@@ -433,8 +515,17 @@ def main():
         grupos[(categoria, gratuita)].append((numero_controle, mensagem))
 
     total_novas = sum(len(v) for v in grupos.values())
+    resumo = (
+        f"🔎 <b>Varredura PNCP — CL Engenharia</b>\n"
+        f"Publicados de {inicio:%d/%m/%Y %H:%M} até {agora:%d/%m/%Y %H:%M}\n"
+        f"Editais lidos: {len(licitacoes)} | ainda abertos e não enviados: {analisadas_abertas}\n"
+        f"Com aderência aos CNAEs: <b>{total_novas}</b>"
+    )
+    if falhas:
+        resumo += f"\n⚠️ {len(falhas)} página(s) da API falharam; serão relidas na próxima varredura."
+    enviar_telegram(resumo)
     if total_novas == 0:
-        print("Nada novo desta vez. Encerrando sem enviar mensagem.")
+        print("Nada novo desta vez.")
         return
 
     print(

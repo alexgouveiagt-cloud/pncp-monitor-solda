@@ -7,6 +7,10 @@
 #  - Linhas começando com # são comentários (ignoradas).
 #  - [SERVICOS] = termos típicos de contratação de SERVIÇO
 #  - [MATERIAIS] = termos típicos de contratação de MATERIAL/PRODUTO
+#  - @CNAE <código - descrição> = os termos abaixo dessa linha são
+#    associados a esse CNAE (aparece na mensagem do Telegram)
+#  - O termo precisa começar no início de uma palavra ("cais" não pega
+#    "locais"; "metal" continua pegando "metálica").
 #  - [EXCLUSAO] = se o texto do edital contiver qualquer termo daqui,
 #    o edital é descartado mesmo que bata com uma palavra-chave acima
 #    (evita falso positivo)
@@ -16,6 +20,7 @@
 # =====================================================================
 
 [SERVICOS]
+@CNAE 25.11-0-00 / 42.92-8-01 - Fabricação e montagem de estruturas metálicas (lista original: solda, caldeiraria, pintura, serralheria)
 guarda corpo
 metal
 corrimão
@@ -171,7 +176,212 @@ vaso de pressão
 silo metálico
 container industrial
 
+# ---------------------------------------------------------------------
+# Termos por CNAE da CL Engenharia (CNPJ 29.296.680/0001-14)
+# ---------------------------------------------------------------------
+@CNAE 25.11-0-00 - Fabricação de estruturas metálicas
+mezanino metálico
+pergolado metálico
+marquise metálica
+tesoura metálica
+abrigo metálico
+abrigo de ônibus
+abrigo de passageiros
+torre metálica
+pórtico metálico
+
+@CNAE 25.13-6-00 - Fabricação de obras de caldeiraria pesada
+caldeiraria pesada
+trocador de calor
+permutador de calor
+duto metálico
+dutos metálicos
+chaminé metálica
+spool
+tubulação de aço
+
+@CNAE 33.11-2-00 - Manutenção de tanques, reservatórios metálicos e caldeiras
+reservatório metálico
+reservatórios metálicos
+reservatório elevado
+reservatórios elevados
+manutenção de reservatório
+manutenção de reservatórios
+reforma de reservatório
+reforma de reservatórios
+recuperação de reservatório
+manutenção de tanque
+manutenção de tanques
+tanque de armazenamento
+caldeira a vapor
+caldeiras a vapor
+
+@CNAE 33.14-7-07 - Manutenção de máquinas de refrigeração e ventilação industrial
+câmara fria
+câmaras frias
+câmara frigorífica
+manutenção de sistema de refrigeração
+refrigeração industrial
+ventilação industrial
+exaustão industrial
+exaustor industrial
+sistema de exaustão
+
+@CNAE 33.14-7-14 - Manutenção de máquinas para extração de petróleo
+petróleo
+offshore
+plataforma de petróleo
+equipamentos de perfuração
+
+@CNAE 33.17-1-01 - Manutenção e reparação de embarcações e estruturas flutuantes
+manutenção de embarcaç
+reparo de embarcaç
+reforma de embarcaç
+recuperação de embarcaç
+reparo naval
+manutenção naval
+docagem
+estrutura flutuante
+estruturas flutuantes
+pontão
+flutuante
+
+@CNAE 33.21-0-00 - Instalação de máquinas e equipamentos industriais
+instalação de máquinas
+instalação de equipamentos industriais
+montagem de equipamentos
+montagem de máquinas
+montagem mecânica
+
+@CNAE 42.91-0-00 - Obras portuárias, marítimas e fluviais
+obra portuária
+obras portuárias
+obra marítima
+obras marítimas
+obras fluviais
+cais
+píer
+trapiche
+atracadouro
+defensas portuárias
+dolfim
+enrocamento
+molhe
+rampa náutica
+cravação de estacas
+estaca metálica
+estacas metálicas
+ponte metálica
+
+@CNAE 42.92-8-02 - Obras de montagem industrial
+montagem de tubulação
+tubulação industrial
+montagem de tubulações
+
+@CNAE 43.22-3-01 - Instalações hidráulicas, sanitárias e de gás
+instalação hidráulica
+instalações hidráulicas
+instalações hidrossanitárias
+rede hidráulica
+manutenção hidráulica
+rede de gás
+instalação de gás
+central de gás
+tubulação de gás
+hidrante
+hidrantes
+sprinkler
+chuveiros automáticos
+combate a incêndio
+combate à incêndio
+prevenção e combate
+avcb
+
+@CNAE 43.22-3-02 - Instalação e manutenção de ar condicionado, ventilação e refrigeração
+manutenção de ar condicionado
+manutenção de aparelhos de ar
+manutenção preventiva e corretiva de ar
+manutenção de condicionadores de ar
+instalação de ar condicionado
+instalação de aparelhos de ar
+climatização
+pmoc
+chiller
+sistema de ventilação
+
+@CNAE 43.30-4-04 - Serviços de pintura de edifícios em geral
+pintura predial
+pintura de edifício
+pintura de edificação
+pintura de fachada
+pintura interna e externa
+serviços de pintura
+serviço de pintura
+
+@CNAE 43.99-1-01 - Administração de obras
+administração de obra
+gerenciamento de obra
+gerenciamento de obras
+fiscalização de obra
+fiscalização de obras
+supervisão de obra
+apoio à fiscalização
+
+@CNAE 71.12-0-00 - Serviços de engenharia
+serviços de engenharia
+serviço de engenharia
+engenharia consultiva
+projeto estrutural
+projetos estruturais
+laudo técnico
+laudo estrutural
+inspeção estrutural
+vistoria técnica
+elaboração de projeto
+elaboração de projetos
+projeto executivo
+projetos executivos
+assessoria técnica de engenharia
+
+@CNAE 71.19-7-03 - Desenho técnico para arquitetura e engenharia
+desenho técnico
+levantamento cadastral
+as built
+as-built
+modelagem bim
+plataforma bim
+
+@CNAE 70.20-4-00 - Consultoria em gestão empresarial
+consultoria em gestão
+consultoria empresarial
+consultoria em planejamento
+mapeamento de processos
+consultoria administrativa
+
+@CNAE 82.11-3-00 / 82.19-9-99 - Apoio administrativo e preparação de documentos
+serviços de apoio administrativo
+serviço de apoio administrativo
+apoio administrativo
+digitalização de documentos
+gestão documental
+organização de arquivo
+preparação de documentos
+
+@CNAE 18.13-0-99 - Impressão de material para outros usos
+impressão de banner
+impressão de banners
+banners
+faixas
+adesivos
+plotagem
+placas de sinalização
+placa de obra
+comunicação visual
+serviços gráficos
+material gráfico
+
 [MATERIAIS]
+@CNAE 25.11-0-00 - Fabricação de estruturas metálicas
 guarda-corpo
 guarda corpo
 guarda corpo metálico
@@ -261,7 +471,6 @@ coleta de lixo
 transporte escolar
 fornecimento de refeição
 merenda escolar
-impressão gráfica
 material de expediente
 gênero alimentício
 medicamento
