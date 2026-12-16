@@ -2,15 +2,20 @@ name: Monitor PNCP - Solda/Caldeiraria/Pintura Industrial
 
 on:
   schedule:
-    - cron: "0 9,21 * * *"   # 09h e 21h UTC = 06h e 18h em horário de Brasília
-  workflow_dispatch: {}       # permite rodar manualmente pelo botão "Run workflow" no GitHub
+    - cron: "17 9 * * *"   # 1 vez por dia: 09h17 UTC = 06h17 em horário de Brasília
+  workflow_dispatch: {}     # permite rodar manualmente pelo botão "Run workflow" no GitHub
 
 permissions:
   contents: write            # necessário para o robô poder commitar o enviados.json atualizado
 
+concurrency:
+  group: salvar-repositorio
+  cancel-in-progress: false
+
 jobs:
   monitorar:
     runs-on: ubuntu-latest
+    timeout-minutes: 360     # limite máximo do GitHub Actions (6 horas)
     steps:
       - name: Baixar o código do repositório
         uses: actions/checkout@v4
@@ -34,5 +39,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add enviados.json
-          git diff --quiet --cached || git commit -m "Atualiza lista de licitações já notificadas"
+          git diff --quiet --cached && exit 0
+          git commit -m "Atualiza lista de licitações já notificadas"
+          git pull --rebase --autostash
           git push
