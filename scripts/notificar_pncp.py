@@ -50,7 +50,7 @@ BASE_URL = "https://pncp.gov.br/api/consulta"
 # 7=Pregão Presencial, 8=Dispensa
 MODALIDADES = [6, 4, 5, 7, 8]
 # Primeira varredura (quando ainda não existe ultima_varredura.json):
-DATA_INICIO_PADRAO = "2026-12-14"
+DATA_INICIO_PADRAO = "2026-12-17T00:00:00"
 TAMANHO_PAGINA = 50
 MAX_PAGINAS = 1000         # trava de segurança por modalidade (a API só aceita 50 por página)
 
@@ -450,21 +450,34 @@ def main():
     else:
         inicio = datetime.fromisoformat(DATA_INICIO_PADRAO)
 
+    if inicio > agora:
+        print(f"Ponto de início ({inicio:%d/%m/%Y %H:%M}) ainda não chegou. Nada a fazer.")
+        return
+
     data_inicial = inicio.strftime("%Y%m%d")
     data_final = agora.strftime("%Y%m%d")
     print(f"Buscando editais publicados no PNCP de {inicio:%d/%m/%Y %H:%M} até agora...")
     licitacoes, falhas = buscar_licitacoes_publicadas(data_inicial, data_final)
     print(f"Total bruto encontrado: {len(licitacoes)}")
 
-    # Ponto de parada: publicação mais recente lida nesta varredura.
+    # Só editais publicados DEPOIS do ponto de parada (a API filtra por
+    # dia; aqui filtramos pela hora exata de publicação).
+    marco = inicio.strftime("%Y-%m-%dT%H:%M:%S")
+    licitacoes = [i for i in licitacoes if (i.get("dataPublicacaoPncp") or "") > marco]
+    print(f"Publicados depois de {inicio:%d/%m/%Y %H:%M}: {len(licitacoes)}")
+
+    # Novo ponto de parada: publicação mais recente lida nesta varredura.
+    # Só é gravado no FINAL, depois de enviar as mensagens.
     datas = [i.get("dataPublicacaoPncp") for i in licitacoes if i.get("dataPublicacaoPncp")]
     ultima_lida = max(datas) if datas else None
-    if ultima_lida and not falhas:
-        controle["ultima_publicacao"] = ultima_lida
-    elif falhas:
-        print("Houve páginas com falha: o ponto de parada não avança (próxima varredura repete o período).")
-    controle["ultima_execucao"] = agora.strftime("%Y-%m-%dT%H:%M:%S")
-    salvar_controle(controle)
+
+    def gravar_ponto_de_parada():
+        if ultima_lida and not falhas:
+            controle["ultima_publicacao"] = ultima_lida
+        elif falhas:
+            print("Houve páginas com falha: o ponto de parada não avança (próxima varredura repete o período).")
+        controle["ultima_execucao"] = agora.strftime("%Y-%m-%dT%H:%M:%S")
+        salvar_controle(controle)
 
     analisadas_abertas = 0
 
@@ -525,6 +538,7 @@ def main():
         resumo += f"\n⚠️ {len(falhas)} página(s) da API falharam; serão relidas na próxima varredura."
     enviar_telegram(resumo)
     if total_novas == 0:
+        gravar_ponto_de_parada()
         print("Nada novo desta vez.")
         return
 
@@ -553,9 +567,11 @@ def main():
         for numero_controle, mensagem in itens_grupo:
             enviar_telegram(mensagem)
             enviados.add(numero_controle)
+            salvar_enviados(enviados)  # salva a cada envio: se parar no meio, não repete
             time.sleep(1.5)
 
     salvar_enviados(enviados)
+    gravar_ponto_de_parada()
     print("Concluído.")
 
 
