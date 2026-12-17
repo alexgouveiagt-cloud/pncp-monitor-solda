@@ -2,9 +2,10 @@ name: Monitor PNCP - Solda/Caldeiraria/Pintura Industrial
 
 on:
   schedule:
-    # 1 vez por dia: 01h47 UTC = 22h47 em horário de Brasília.
-    # Lê os editais publicados desde a execução anterior (os do dia).
-    - cron: "47 1 * * *"
+    # 1 vez por dia: 10h30 UTC = 07h30 em horário de Brasília, para as
+    # mensagens chegarem por volta das 08h00. Lê os editais publicados
+    # desde a execução anterior (nenhum é perdido nem repetido).
+    - cron: "30 10 * * *"
   workflow_dispatch:        # permite rodar manualmente pelo botão "Run workflow" no GitHub
     inputs:
       data_inicial:
